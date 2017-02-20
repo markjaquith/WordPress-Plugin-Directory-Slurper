@@ -50,7 +50,7 @@ changed since. Only those changed plugins are updated after the initial sync.
 
 ### How much disk space do I need? ###
 
-As of late 2013, it takes up about 12GB.
+As of mid-2016, it takes up about 30GB.
 
 ### Something went wrong, how do I do a partial update? ###
 
