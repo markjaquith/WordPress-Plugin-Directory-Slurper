@@ -127,22 +127,24 @@ if ( $last_revision === $svn_last_revision ) {
 					$plugins[ $plugin ] = array();
 				}
 
-				if ( ! isset( $plugins[ $plugin ][ $revision ] ) ) {
-					if (
-						count( $revisions ) === 0 ||
-						$revisions[ count( $revisions ) - 1 ]['number'] !== $revision
-					) {
-						// Add a new entry for this revision.
-						array_push( $revisions, array(
-							'number'    => $revision,
-							'to_update' => array( $plugin => true ),
-						) );
-					} else {
-						// Update the entry for this revision.  (It's possible
-						// for a plugin author to update multiple plugins in a
-						// single revision.)
-						$revisions[ count( $revisions ) - 1 ]['to_update'][ $plugin ] = true;
-					}
+				if (
+					count( $revisions ) === 0 ||
+					$revisions[ count( $revisions ) - 1 ]['number'] !== $revision
+				) {
+					// Add a new entry for this revision.
+					array_push( $revisions, array(
+						'number'    => $revision,
+						'to_update' => array(),
+					) );
+				}
+
+				$rev_index = count( $revisions ) - 1;
+
+				// Mark this plugin as updated by the current revision.  (It's
+				// possible for a plugin author to update multiple plugins in a
+				// single revision.)
+				if ( ! isset( $revisions[ $rev_index ]['to_update'][ $plugin ] ) ) {
+					$revisions[ $rev_index ]['to_update'][ $plugin ] = true;
 					// Remember the array index related to this revision.
 					array_push( $plugins[ $plugin ], count( $revisions ) - 1 );
 				}
