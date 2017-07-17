@@ -87,6 +87,15 @@ unpacked, they will take up 32 GB of space.
 The last successful update revision number is stored in `plugins/.last-revision`.
 You can just overwrite that and the next `update` will start after that revision.
 
+### What is this thing actually doing to my computer?
+
+Once downloads have started, you can use a command like this to monitor the
+tasks being executed by this tool:
+
+```sh
+watch -n .5 "pstree -pa `pgrep -f '^xargs -n 1 -P 12 ./download'`"
+```
+
 Copyright & License
 -------------------
 Copyright (C) 2011 Mark Jaquith
