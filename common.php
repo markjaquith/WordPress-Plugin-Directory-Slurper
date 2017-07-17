@@ -115,7 +115,7 @@ function download_plugins( $type, $plugin_names, $is_partial_sync ) {
 				}
 			}
 			if ( $current_revision !== $last_revision ) {
-				$progress .= "; synced up to r$current_revision";
+				$progress .= "; local copy at r$current_revision";
 				write_last_revision( $type, $current_revision );
 			}
 		}
