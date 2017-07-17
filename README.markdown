@@ -11,9 +11,9 @@ Really handy for doing local searches across all WordPress plugins.
 Requirements
 ------------
 
-* PHP 5.2
-* wget
 * Unix system (tested on Mac OS X and Linux)
+* PHP 5.2 or higher
+* `wget` and `svn` command-line executables installed
 
 A Windows/Unix compatible version of this project that has comparable
 performance (if you can use cURL and PHP's pThreads) is available
