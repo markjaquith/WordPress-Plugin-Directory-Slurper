@@ -180,6 +180,8 @@ if ( $last_revision === $svn_last_revision ) {
 	);
 
 	$update_stats = download_plugins( $type, $plugins_ordered, true );
+	// This should happen during the update but it won't hurt to do it again.
+	write_last_revision( $type, $svn_last_revision );
 
 } else {
 	// Do an initial full sync.
@@ -204,6 +206,8 @@ if ( $last_revision === $svn_last_revision ) {
 	);
 
 	$update_stats = download_plugins( $type, $plugins, false );
+	write_last_revision( $type, $svn_last_revision );
+
 }
 
 $end_time = time();
