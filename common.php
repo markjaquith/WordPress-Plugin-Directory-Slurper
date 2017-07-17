@@ -130,6 +130,19 @@ function download_plugins( $type, $plugin_names, $is_partial_sync ) {
 	}
 
 	fclose( $pipes[1] );
+
+	$status = proc_get_status( $xargs );
+	if ( $status['running'] ) {
+		throw new Exception(
+			'xargs should not still be running'
+		);
+	}
+	if ( $status['exitcode'] ) {
+		throw new Exception(
+			'unexpected xargs exit code: ' . $status['exitcode']
+		);
+	}
+
 	proc_close( $xargs );
 
 	return $stats;
