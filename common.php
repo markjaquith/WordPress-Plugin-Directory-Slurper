@@ -82,7 +82,7 @@ function download_plugins( $type, $plugin_names, $is_partial_sync ) {
 				$status = 'FAIL';
 				$stats['failed']++;
 				file_put_contents(
-					'plugins/.failed_downloads',
+					get_directory_by_type( $type ) . '/.failed_downloads',
 					"$plugin\n",
 					FILE_APPEND
 				);
