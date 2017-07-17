@@ -6,33 +6,26 @@ $cmd = array_shift( $args );
 chdir( dirname( __FILE__ ) );
 
 $type = 'all';
-if ( !empty( $args[0] ) ) {
+if ( ! empty( $args[0] ) ) {
 	$type = $args[0];
 }
 
-switch ( $type ) {
-	case 'readme':
-		$directory = 'readmes';
-		$download = 'readmes/%s.readme';
-		$url = 'https://plugins.svn.wordpress.org/%s/trunk/readme.txt';
-		break;
-	case 'all':
-		$directory = 'plugins';
-		$download = 'zips/%s.zip';
-		$url = 'https://downloads.wordpress.org/plugin/%s.latest-stable.zip?nostats=1';
-		break;
-	default:
-		echo $cmd . ": invalid command\r\n";
-		echo 'Usage: php ' . $cmd . " [command]\r\n\r\n";
-		echo "Available commands:\r\n";
-		echo "  all - Downloads full plugin zips\r\n";
-		echo "  readme - Downloads plugin readmes only\r\n";
-		die();
+if ( $type !== 'readme' && $type !== 'all' ) {
+	echo $cmd . ": invalid command\n";
+	echo 'Usage: php ' . $cmd . " [command]\n\n";
+	echo "Available commands:\n";
+	echo "  all - Downloads full plugin zips\n";
+	echo "  readme - Downloads plugin readmes only\n";
+	die();
 }
 
-echo "Determining most recent SVN revision...\r\n";
+require_once 'common.php';
+
+echo "Determining most recent SVN revision...\n";
 try {
-	$changelog = @file_get_contents( 'https://plugins.trac.wordpress.org/log/?format=changelog&stop_rev=HEAD' );
+	$changelog = @file_get_contents(
+		'https://plugins.trac.wordpress.org/log/?format=changelog&stop_rev=HEAD'
+	);
 	if ( ! $changelog ) {
 		throw new Exception( 'Could not fetch the SVN changelog' );
 	}
@@ -41,78 +34,191 @@ try {
 		throw new Exception( 'Could not determine most recent revision.' );
 	}
 } catch ( Exception $e ) {
-	die( $e->getMessage() . "\r\n" );
+	die( $e->getMessage() . "\n" );
 }
+
 $svn_last_revision = (int) $matches[1];
-echo "Most recent SVN revision: " . $svn_last_revision . "\r\n";
-if ( file_exists( $directory . '/.last-revision' ) ) {
-	$last_revision = (int) file_get_contents( $directory . '/.last-revision' );
-	echo "Last synced revision: " . $last_revision . "\r\n";
-} else {
-	$last_revision = false;
-	echo "You have not yet performed a successful sync. Settle in. This will take a while.\r\n";
-}
+echo "Most recent SVN revision : $svn_last_revision\n";
+$last_revision = read_last_revision( $type );
 
 $start_time = time();
-$plugins = array();
 
-if ( $last_revision !== $svn_last_revision ) {
-	if ( $last_revision ) {
+if ( $last_revision === $svn_last_revision ) {
+	// Nothing to do.
+
+	echo "Your copy of the plugin repository is up to date.\n";
+	exit( 0 );
+
+} else if ( $last_revision ) {
+	// Do a partial sync to update the repository.
+
+	echo "Last synced revision     : $last_revision\n";
+
+	if ( $svn_last_revision - $last_revision > 200000 ) {
+		echo "Your copy of the plugin repository is VERY far behind.\n";
+		echo "We'll try to sync, but you may want to delete it and start over.\n";
+	}
+
+	// For each plugin, store an array of revision indices where it was
+	// updated.  These indices point to entries in the $revisions array.
+	// Structure:
+	// {
+	//     'plugin-slug': [
+	//         IndexIn$revisions,
+	//         ...
+	//     ],
+	//     ...
+	// }
+	$plugins = array();
+
+	// Store an array of revisions too.  When a plugin is updated, ALL of its
+	// associated revisions will be marked as updated in this list.  During a
+	// partial sync, this allows us to accurately determine the latest revision
+	// saved on the hard drive.
+	// Structure (note - revisions are in descending order for efficiency):
+	// [
+	//     {
+	//         'number': RevisionNumber,
+	//         'plugins': {
+	//             'plugin-slug': true,
+	//             ...
+	//         }
+	//     },
+	//     ...
+	// ]
+	$revisions = array();
+
+	// Fetch changelogs in batches to avoid huge responses and server errors.
+	$max_limit = 2500;
+	for ( $start = $svn_last_revision; $start >= $last_revision; $start -= $max_limit ) {
+		$limit = min( $start - $last_revision, $max_limit );
 		$changelog_url = sprintf(
-			'https://plugins.trac.wordpress.org/log/?verbose=on&mode=follow_copy&format=changelog&rev=%d&limit=%d',
-			$svn_last_revision,
-			$svn_last_revision - $last_revision
+			'https://plugins.trac.wordpress.org/log/'
+			. '?verbose=on&mode=follow_copy&format=changelog&rev=%d&limit=%d',
+			$start,
+			$limit
 		);
-		echo "Fetching plugins changelog: $changelog_url\r\n";
-		$changes = file_get_contents( $changelog_url );
-		if ( ! $changes ) {
+		echo "Requesting plugins changelog: $changelog_url\n";
+		$changelog = fopen( $changelog_url, 'r' );
+		if ( ! $changelog ) {
 			// Something went wrong; there should be a warning message above
 			throw new Exception( 'Failed to download plugins changelog.' );
 		}
-		preg_match_all( '#^' . "\t" . '*\* ([^/A-Z ]+)[ /].* \((added|modified|deleted|moved|copied)\)' . "\n" . '#m', $changes, $matches );
-		$plugins = array_unique( $matches[1] );
-	} else {
-		echo "Fetching list of all plugins\r\n";
-		$plugins = file_get_contents( 'https://plugins.svn.wordpress.org/' );
-		preg_match_all( '#<li><a href="([^/]+)/">([^/]+)/</a></li>#', $plugins, $matches );
-		$plugins = $matches[1];
-	}
-
-	echo count( $plugins ) . " plugins to update...\r\n";
-
-	foreach ( $plugins as $plugin ) {
-		$plugin = urldecode( $plugin );
-		echo "Updating " . $plugin;
-
-		$output = null; $return = null;
-		exec( 'wget -q -np -O ' . escapeshellarg( sprintf($download, $plugin) ) . ' ' . escapeshellarg( sprintf($url, $plugin) ) . ' > /dev/null', $output, $return );
-
-		if ( $return === 0 && file_exists( sprintf($download, $plugin) ) ) {
-			if ($type === 'all') {
-				if ( file_exists( 'plugins/' . $plugin ) ) {
-					exec( 'rm -rf ' . escapeshellarg( 'plugins/' . $plugin ) );
+		$revision = 0;
+		echo "Reading plugins changelog";
+		while ( ( $line = fgets( $changelog ) ) !== false ) {
+			if ( preg_match( '# \\[([0-9]+)\\]$#', $line, $matches ) ) {
+				// This line indicates the revision number for the following
+				// change(s).
+				$revision = (int) $matches[1];
+				if ( ( $revision % 100 ) === 0 ) {
+					echo ".";
 				}
 
-				exec( 'unzip -o -d plugins ' . escapeshellarg( 'zips/' . $plugin . '.zip' ) );
-				exec( 'rm -rf ' . escapeshellarg( 'zips/' . $plugin . '.zip' ) );
+			} else if ( preg_match(
+				'#^\\t*\\* ([^/A-Z ]+)[ /].* \((added|modified|deleted|moved|copied)\)$#',
+				$line, $matches
+			) ) {
+				// This line indicates an operation performed on a plugin file.
+				$plugin = $matches[1];
+
+				if ( ! isset( $plugins[ $plugin ] ) ) {
+					// This is the first time we've seen this plugin.
+					$plugins[ $plugin ] = array();
+				}
+
+				if ( ! isset( $plugins[ $plugin ][ $revision ] ) ) {
+					if (
+						count( $revisions ) === 0 ||
+						$revisions[ count( $revisions ) - 1 ]['number'] !== $revision
+					) {
+						// Add a new entry for this revision.
+						array_push( $revisions, array(
+							'number'    => $revision,
+							'to_update' => array( $plugin => true ),
+						) );
+					} else {
+						// Update the entry for this revision.  (It's possible
+						// for a plugin author to update multiple plugins in a
+						// single revision.)
+						$revisions[ count( $revisions ) - 1 ]['to_update'][ $plugin ] = true;
+					}
+					// Remember the array index related to this revision.
+					array_push( $plugins[ $plugin ], count( $revisions ) - 1 );
+				}
 			}
-		} else {
-			echo '... download failed.';
 		}
-		echo "\r\n";
+		echo "\n";
+
+		// Make sure we got all the expected changelog entries.
+		if ( $revision !== $start - $limit + 1 ) {
+			throw new Exception( sprintf(
+				'Failed to parse plugins changelog (expected revision %d but found %d).',
+				$start - $limit + 1,
+				$revision
+			) );
+		}
 	}
 
-	if ( file_put_contents( $directory . '/.last-revision', "$svn_last_revision\n" ) ) {
-		echo "[CLEANUP] Updated $directory/.last-revision to " . $svn_last_revision . "\r\n";
-	} else {
-		echo "[ERROR] Could not update $directory/.last-revision to " . $svn_last_revision . "\r\n";
+	// We have data structures with info about all the plugins and revisions we
+	// need to fetch.  Now, loop over all the revisions in reverse order
+	// (oldest to newest) and fetch plugins in this order.
+	$plugins_ordered = array();
+	for ( $i = count( $revisions ) - 1; $i >= 0; $i-- ) {
+		foreach ( $revisions[ $i ]['to_update'] as $plugin => $ignore ) {
+			$plugins_ordered[ $plugin ] = true;
+		}
 	}
+	$plugins_ordered = array_keys( $plugins_ordered );
+
+	printf(
+		"%d plugin%s to update (%d SVN revision%s)\n",
+		count( $plugins ),
+		( count( $plugins ) === 1 ? '' : 's' ),
+		count( $revisions ),
+		( count( $revisions ) === 1 ? '' : 's' )
+	);
+
+	$update_stats = download_plugins( $type, $plugins_ordered, true );
+
+} else {
+	// Do an initial full sync.
+
+	echo "\n";
+	echo "You have not performed a successful sync yet.\n";
+	echo "Settle in.  This will take a while.\n";
+	echo "\n";
+
+	echo "Fetching list of all plugins...\n";
+	$plugins = file_get_contents( 'https://plugins.svn.wordpress.org/' );
+	if ( ! $plugins ) {
+		// Something went wrong; there should be a warning message above
+		throw new Exception( 'Failed to download plugins list.' );
+	}
+	preg_match_all( '#<li><a href="([^/]+)/">([^/]+)/</a></li>#', $plugins, $matches );
+	$plugins = $matches[1];
+
+	printf(
+		"%d plugins to download\n",
+		count( $plugins )
+	);
+
+	$update_stats = download_plugins( $type, $plugins, false );
 }
 
 $end_time = time();
-$minutes = ( $end_time - $start_time ) / 60;
+$minutes = floor( ( $end_time - $start_time ) / 60 );
 $seconds = ( $end_time - $start_time ) % 60;
 
-echo "[SUCCESS] Done updating plugins!\r\n";
-echo "It took " . number_format($minutes) . " minute" . ( $minutes == 1 ? '' : 's' ) . " and " . $seconds . " second" . ( $seconds == 1 ? '' : 's' ) . " to update ". count($plugins)  ." plugin" . ( count($plugins) == 1 ? '' : 's') . "\r\n";
-echo "[DONE]\r\n";
+echo "[SUCCESS] Done updating plugins!\n";
+printf(
+	"It took %d minute%s and %d second%s to update %d plugin%s (%d failed).\n",
+	$minutes,
+	( $minutes === 1 ? '' : 's' ),
+	$seconds,
+	( $seconds === 1 ? '' : 's' ),
+	$update_stats['updated'],
+	( $update_stats['updated'] === 1 ? '' : 's' ),
+	$update_stats['failed']
+);
+echo "[DONE]\n";
