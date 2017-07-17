@@ -88,78 +88,90 @@ if ( $last_revision === $svn_last_revision ) {
 	// ]
 	$revisions = array();
 
-	// Fetch changelogs in batches to avoid huge responses and server errors.
-	$max_limit = 2500;
-	for ( $start = $svn_last_revision; $start > $last_revision; $start -= $max_limit ) {
-		$limit = min( $start - $last_revision, $max_limit );
-		$changelog_url = sprintf(
-			'https://plugins.trac.wordpress.org/log/'
-			. '?verbose=on&mode=follow_copy&format=changelog&rev=%d&limit=%d',
-			$start,
-			$limit
-		);
-		echo "Requesting plugins changelog: $changelog_url\n";
-		$changelog = fopen( $changelog_url, 'r' );
-		if ( ! $changelog ) {
-			// Something went wrong; there should be a warning message above
-			throw new Exception( 'Failed to download plugins changelog.' );
-		}
-		$revision = 0;
-		echo "Reading plugins changelog";
-		while ( ( $line = fgets( $changelog ) ) !== false ) {
-			if ( preg_match( '# \\[([0-9]+)\\]$#', $line, $matches ) ) {
-				// This line indicates the revision number for the following
-				// change(s).
-				$revision = (int) $matches[1];
-				if ( ( $revision % 100 ) === 0 ) {
-					echo ".";
-				}
+	// Fetch the plugins repository changelog using `svn log`.
+	$changelog_command = sprintf(
+		'svn log -v -q https://plugins.svn.wordpress.org/ -r %d:%d',
+		$svn_last_revision,
+		$last_revision + 1
+	);
+	echo "Requesting plugins changelog:\n";
+	echo "$changelog_command\n";
 
-			} else if ( preg_match(
-				'#^\\t*\\* ([^/A-Z ]+)[ /].* \((added|modified|deleted|moved|copied)\)$#',
-				$line, $matches
-			) ) {
-				// This line indicates an operation performed on a plugin file.
-				$plugin = $matches[1];
+	// Start `svn` process.
+	$descriptors = array(
+		1 => array( 'pipe', 'w' ), // `svn` will write to stdout.
+	);
+	$svn = proc_open( $changelog_command, $descriptors, $pipes );
 
-				if ( ! isset( $plugins[ $plugin ] ) ) {
-					// This is the first time we've seen this plugin.
-					$plugins[ $plugin ] = array();
-				}
+	echo "at r$svn_last_revision";
 
-				if (
-					count( $revisions ) === 0 ||
-					$revisions[ count( $revisions ) - 1 ]['number'] !== $revision
-				) {
-					// Add a new entry for this revision.
-					array_push( $revisions, array(
-						'number'    => $revision,
-						'to_update' => array(),
-					) );
-				}
+	// Process output from `svn log`.
+	while ( ( $line = fgets( $pipes[1] ) ) !== false ) {
+		if ( preg_match( '#^r([0-9]+) \\|#', $line, $matches ) ) {
+			// This line indicates the revision number for the following
+			// change(s).
+			$revision = (int) $matches[1];
+			if ( ( $revision % 5000 ) === 0 ) {
+				echo "\nat r$revision ";
+			} else if ( ( $revision % 100 ) === 0 ) {
+				echo ".";
+			}
 
-				$rev_index = count( $revisions ) - 1;
+		} else if ( preg_match( '#^   [ADMR] /([^/]+)/#', $line, $matches ) ) {
+			// This line indicates an operation performed on a plugin file.
+			$plugin = $matches[1];
 
-				// Mark this plugin as updated by the current revision.  (It's
-				// possible for a plugin author to update multiple plugins in a
-				// single revision.)
-				if ( ! isset( $revisions[ $rev_index ]['to_update'][ $plugin ] ) ) {
-					$revisions[ $rev_index ]['to_update'][ $plugin ] = true;
-					// Remember the array index related to this revision.
-					array_push( $plugins[ $plugin ], count( $revisions ) - 1 );
-				}
+			if ( ! isset( $plugins[ $plugin ] ) ) {
+				// This is the first time we've seen this plugin.
+				$plugins[ $plugin ] = array();
+			}
+
+			if (
+				count( $revisions ) === 0 ||
+				$revisions[ count( $revisions ) - 1 ]['number'] !== $revision
+			) {
+				// Add a new entry for this revision.
+				array_push( $revisions, array(
+					'number'    => $revision,
+					'to_update' => array(),
+				) );
+			}
+
+			$rev_index = count( $revisions ) - 1;
+
+			// Mark this plugin as updated by the current revision.  (It's
+			// possible for a plugin author to update multiple plugins in a
+			// single revision.)
+			if ( ! isset( $revisions[ $rev_index ]['to_update'][ $plugin ] ) ) {
+				$revisions[ $rev_index ]['to_update'][ $plugin ] = true;
+				array_push( $plugins[ $plugin ], $rev_index );
 			}
 		}
-		echo "\n";
+	}
+	echo "\n";
 
-		// Make sure we got all the expected changelog entries.
-		if ( $revision !== $start - $limit + 1 ) {
-			throw new Exception( sprintf(
-				'Failed to parse plugins changelog (expected revision %d but found %d).',
-				$start - $limit + 1,
-				$revision
-			) );
-		}
+	$status = proc_get_status( $svn );
+	if ( $status['running'] ) {
+		throw new Exception(
+			'svn should not still be running.'
+		);
+	}
+	if ( $status['exitcode'] ) {
+		throw new Exception( sprintf(
+			'Unexpected svn exit code:  %d.  Make sure svn is installed.',
+			$status['exitcode']
+		) );
+	}
+
+	proc_close( $svn );
+
+	// Make sure we got all the expected changelog entries.
+	if ( $revision !== $last_revision + 1 ) {
+		throw new Exception( sprintf(
+			'Failed to parse plugins changelog (expected revision %d but found %d).',
+			$last_revision + 1,
+			$revision
+		) );
 	}
 
 	// We have data structures with info about all the plugins and revisions we
