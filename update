@@ -90,7 +90,7 @@ if ( $last_revision === $svn_last_revision ) {
 
 	// Fetch changelogs in batches to avoid huge responses and server errors.
 	$max_limit = 2500;
-	for ( $start = $svn_last_revision; $start >= $last_revision; $start -= $max_limit ) {
+	for ( $start = $svn_last_revision; $start > $last_revision; $start -= $max_limit ) {
 		$limit = min( $start - $last_revision, $max_limit );
 		$changelog_url = sprintf(
 			'https://plugins.trac.wordpress.org/log/'
