@@ -15,7 +15,9 @@ Requirements
 * wget
 * Unix system (tested on Mac OS X and Linux)
 
-A Windows/Unix compatible version of this project that has some _significant_ performance improvements if you can use cURL and PHP's pThreads, is available [here](https://github.com/chriscct7/WordPress-Plugin-Directory-Slurper)
+A Windows/Unix compatible version of this project that has comparable
+performance (if you can use cURL and PHP's pThreads) is available
+[here](https://github.com/chriscct7/WordPress-Plugin-Directory-Slurper).
 
 Instructions
 ------------
