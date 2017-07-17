@@ -68,7 +68,7 @@ trust me. Updates and cleanups can take **hours** or even **days** to complete.
 There is no guarantee that the plugin's trunk is the latest stable version. The
 repository supports doing development in trunk, and designating a branch or tag
 as the stable version. Using the zip file gets around this, as it figures it all
-out and gives you the latest stable version
+out and gives you the latest stable version.
 
 ### How long will it take?
 
