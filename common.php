@@ -93,11 +93,15 @@ function download_plugins( $type, $plugin_names, $is_partial_sync ) {
 				);
 		}
 
-		$progress = number_format(
-			100 * ( $stats['updated'] + $stats['failed'] ) / $stats['total'],
-			1
-		) . '%';
+		$percent = str_pad(
+			number_format(
+				100 * ( $stats['updated'] + $stats['failed'] ) / $stats['total'],
+				1
+			) . '%',
+			6, ' ', STR_PAD_LEFT
+		);
 
+		$revision_progress = '';
 		if ( $is_partial_sync ) {
 			// Look through each revision associated with this plugin and
 			// un-mark the plugin as having a pending update.
@@ -115,18 +119,12 @@ function download_plugins( $type, $plugin_names, $is_partial_sync ) {
 				}
 			}
 			if ( $current_revision !== $last_revision ) {
-				$progress .= "; local copy at r$current_revision";
+				$revision_progress = "  (local copy now at r$current_revision)";
 				write_last_revision( $type, $current_revision );
 			}
 		}
 
-		if ( strlen( $plugin ) < 25 ) {
-			$spaces = str_repeat( ' ', 25 - strlen( $plugin ) );
-		} else {
-			$spaces = "\t";
-		}
-
-		echo "[$status] $plugin$spaces$progress\n";
+		echo "[$status] $percent  $plugin$revision_progress\n";
 	}
 
 	fclose( $pipes[1] );
