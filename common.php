@@ -30,7 +30,7 @@ function write_last_revision( $type, $revision ) {
 
 function download_plugins( $type, $plugin_names, $is_partial_sync ) {
 	try {
-		download_plugins_internal( $type, $plugin_names, $is_partial_sync );
+		return download_plugins_internal( $type, $plugin_names, $is_partial_sync );
 	} catch ( Exception $e ) {
 		echo $e->getMessage() . "\n";
 		exit( 1 );
