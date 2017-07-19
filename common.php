@@ -29,6 +29,15 @@ function write_last_revision( $type, $revision ) {
 }
 
 function download_plugins( $type, $plugin_names, $is_partial_sync ) {
+	try {
+		download_plugins_internal( $type, $plugin_names, $is_partial_sync );
+	} catch ( Exception $e ) {
+		echo $e->getMessage() . "\n";
+		exit( 1 );
+	}
+}
+
+function download_plugins_internal( $type, $plugin_names, $is_partial_sync ) {
 	// Data structures defined previously for partial sync
 	global $plugins, $revisions;
 
@@ -87,6 +96,10 @@ function download_plugins( $type, $plugin_names, $is_partial_sync ) {
 					FILE_APPEND
 				);
 				break;
+			case 'error':
+				throw new Exception(
+					'Error from download script: ' . $data['details']
+				);
 			default:
 				throw new Exception(
 					'Unrecognized update type: ' . $data['type']
