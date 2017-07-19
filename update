@@ -103,16 +103,18 @@ if ( $last_revision === $svn_last_revision ) {
 	);
 	$svn = proc_open( $changelog_command, $descriptors, $pipes );
 
-	echo "at r$svn_last_revision";
-
 	// Process output from `svn log`.
+	$revision = 0;
 	while ( ( $line = fgets( $pipes[1] ) ) !== false ) {
 		if ( preg_match( '#^r([0-9]+) \\|#', $line, $matches ) ) {
 			// This line indicates the revision number for the following
 			// change(s).
+			if ( ! $revision ) { // This is the first log entry.
+				echo "... r$svn_last_revision ";
+			}
 			$revision = (int) $matches[1];
 			if ( ( $revision % 5000 ) === 0 ) {
-				echo "\nat r$revision ";
+				echo "\n... r$revision ";
 			} else if ( ( $revision % 100 ) === 0 ) {
 				echo ".";
 			}
