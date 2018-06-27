@@ -14,8 +14,8 @@ if ( $type !== 'readme' && $type !== 'all' ) {
 	echo $cmd . ": invalid command\n";
 	echo 'Usage: php ' . $cmd . " [command]\n\n";
 	echo "Available commands:\n";
-	echo "  all - Downloads full plugin zips\n";
-	echo "  readme - Downloads plugin readmes only\n";
+	echo "  all    - Downloads full plugin zips. This is the default.\n";
+	echo "  readme - Downloads plugin readmes only.\n";
 	die();
 }
 

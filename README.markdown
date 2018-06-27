@@ -27,6 +27,8 @@ Instructions
 
 The `plugins/` directory will contain all the plugins when the script is done.
 
+Run `./update help` for more options.
+
 ### Scanning the repo
 
 You can use
