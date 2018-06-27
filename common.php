@@ -40,6 +40,9 @@ function download_plugins( $type, $plugin_names, $is_partial_sync ) {
 }
 
 function download_plugins_internal( $type, $plugin_names, $is_partial_sync ) {
+	// Number of simultaneous downloads
+	global $parallel;
+
 	// Data structures defined previously for partial sync
 	global $plugins, $revisions;
 
@@ -64,7 +67,7 @@ function download_plugins_internal( $type, $plugin_names, $is_partial_sync ) {
 		2 => STDERR,
 	);
 	$xargs = proc_open(
-		'xargs -n 1 -P 12 ./download ' . $type,
+		"xargs -n 1 -P $parallel ./download $type",
 		$descriptors,
 		$pipes
 	);

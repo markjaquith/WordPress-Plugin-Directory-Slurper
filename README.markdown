@@ -99,7 +99,7 @@ Once downloads have started, you can use a command like this to monitor the
 tasks being executed by this tool:
 
 ```sh
-watch -n .5 "pstree -pa `pgrep -f '^xargs -n 1 -P 12 ./download'`"
+watch -n .5 "pstree -pa `pgrep -f '^xargs -n 1 -P .+ ./download'`"
 ```
 
 Copyright & License
