@@ -110,3 +110,255 @@ function fit_message(
 	$pad = str_repeat( ' ', max( 2, $length - $length1 - $length2 ) );
 	return $message1 . $pad . $message2;
 }
+
+if ( ! count( debug_backtrace() ) ) {
+	$assertion_count = 0;
+
+	function assert_equal( $a, $e ) {
+		$line = debug_backtrace()[0]['line'];
+		if ( $a !== $e ) {
+			throw new ErrorException( "\n'$a' !==\n'$e'\non line $line\n" );
+		}
+		global $assertion_count;
+		$assertion_count++;
+	}
+
+	assert_equal(
+		truncate_text( 'abcdefgh', 6 ),
+		'ab...gh'
+	);
+	assert_equal(
+		truncate_text( 'abcdefgh', 7 ),
+		'ab...gh'
+	);
+	assert_equal(
+		truncate_text( 'abcdefgh', 8 ),
+		'abcdefgh'
+	);
+	assert_equal(
+		truncate_text( 'abcdefghi', 8 ),
+		'abc...hi'
+	);
+	assert_equal(
+		truncate_text( 'abcdefghij', 9 ),
+		'abc...hij'
+	);
+
+	// One message, no truncation needed
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefg',
+			null, null, 20
+		),
+		'12345abcdefg67890'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghij',
+			null, null, 20
+		),
+		'12345abcdefghij67890'
+	);
+
+	// One message, truncation needed
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghijk',
+			null, null, 20
+		),
+		'12345abcd...ijk67890'
+	);
+
+	// Two messages, second one with no placeholder, no truncation needed
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghij',
+			'12345%%', null,
+			30
+		),
+		'12345abcdefghij67890    12345%'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghij',
+			'12345%%', null,
+			28
+		),
+		'12345abcdefghij67890  12345%'
+	);
+
+	// Two messages, second one with no placeholder, truncation needed
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghij',
+			'12345%%', null,
+			27
+		),
+		'12345abc...hij67890  12345%'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghij',
+			'12345%%', null,
+			26
+		),
+		'12345abc...ij67890  12345%'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghij',
+			'12345%%', null,
+			24
+		),
+		'12345ab...ij67890  12345%'
+	);
+
+	// Two messages, second one with placeholder, no truncation needed
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghij',
+			'12345%s6789%%', 'abcdefgh',
+			41
+		),
+		'12345abcdefghij67890   12345abcdefgh6789%'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghij',
+			'12345%s6789%%', 'abcdefgh',
+			40
+		),
+		'12345abcdefghij67890  12345abcdefgh6789%'
+	);
+
+	// Two messages, second one with placeholder, truncation needed
+	// First truncatable portion is longer than second
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghij',
+			'12345%s6789%%', 'abcdefgh',
+			39
+		),
+		'12345abc...hij67890  12345abcdefgh6789%'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghij',
+			'12345%s6789%%', 'abcdefgh',
+			38
+		),
+		'12345abc...ij67890  12345abcdefgh6789%'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghij',
+			'12345%s6789%%', 'abcdefgh',
+			37
+		),
+		'12345abc...ij67890  12345ab...gh6789%'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghijkl',
+			'12345%s6789%%', 'abcdefghij',
+			36
+		),
+		'12345ab...kl67890  12345ab...ij6789%'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghijkl',
+			'12345%s6789%%', 'abcdefghij',
+			35
+		),
+		'12345ab...kl67890  12345ab...ij6789%'
+	);
+
+	// Two messages, second one with placeholder, truncation needed
+	// Second truncatable portion is longer than first
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefgh',
+			'12345%s6789%%', 'abcdefghij',
+			39
+		),
+		'12345abcdefgh67890  12345abc...hij6789%'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefgh',
+			'12345%s6789%%', 'abcdefghij',
+			38
+		),
+		'12345abcdefgh67890  12345abc...ij6789%'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefgh',
+			'12345%s6789%%', 'abcdefghij',
+			37
+		),
+		'12345abcdefgh67890  12345ab...ij6789%'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghij',
+			'12345%s6789%%', 'abcdefghijkl',
+			36
+		),
+		'12345ab...ij67890  12345ab...kl6789%'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghij',
+			'12345%s6789%%', 'abcdefghijkl',
+			35
+		),
+		'12345ab...ij67890  12345ab...kl6789%'
+	);
+
+	// Two messages, second one with placeholder, truncation needed
+	// Truncatable portions have equal lengths
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghi',
+			'12345%s6789%%', 'abcdefghi',
+			39
+		),
+		'12345abcdefghi67890  12345abc...hi6789%'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghi',
+			'12345%s6789%%', 'abcdefghi',
+			38
+		),
+		'12345abc...hi67890  12345abc...hi6789%'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghi',
+			'12345%s6789%%', 'abcdefghi',
+			37
+		),
+		'12345abc...hi67890  12345ab...hi6789%'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghijk',
+			'12345%s6789%%', 'abcdefghijk',
+			36
+		),
+		'12345ab...jk67890  12345ab...jk6789%'
+	);
+	assert_equal(
+		fit_message(
+			'12345%s67890', 'abcdefghijk',
+			'12345%s6789%%', 'abcdefghijk',
+			35
+		),
+		'12345ab...jk67890  12345ab...jk6789%'
+	);
+
+	print "$assertion_count tests OK\n";
+}
