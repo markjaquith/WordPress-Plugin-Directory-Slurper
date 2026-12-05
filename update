@@ -168,20 +168,15 @@ if ( $last_revision === $svn_last_revision ) {
 	}
 	echo "\n";
 
-	$status = proc_get_status( $svn );
-	if ( $status['running'] ) {
-		throw new Exception(
-			'svn should not still be running.'
-		);
-	}
-	if ( $status['exitcode'] ) {
+	// `svn` can still be exiting after its output closes, so wait for its
+	// exit code.
+	$exit_code = proc_close( $svn );
+	if ( $exit_code ) {
 		throw new Exception( sprintf(
 			'Unexpected svn exit code:  %d.  Make sure svn is installed.',
-			$status['exitcode']
+			$exit_code
 		) );
 	}
-
-	proc_close( $svn );
 
 	// Make sure we got all the expected changelog entries.
 	if ( $revision !== $last_revision + 1 ) {
