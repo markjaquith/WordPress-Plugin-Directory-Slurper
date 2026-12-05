@@ -40,8 +40,9 @@ function download_plugins( $type, $plugin_names, $is_partial_sync ) {
 }
 
 function download_plugins_internal( $type, $plugin_names, $is_partial_sync ) {
-	// Number of simultaneous downloads
-	global $parallel;
+	// Number of simultaneous downloads, and requests per second across all of
+	// them
+	global $parallel, $rate;
 
 	// Data structures defined previously for partial sync
 	global $plugins, $revisions;
@@ -62,6 +63,10 @@ function download_plugins_internal( $type, $plugin_names, $is_partial_sync ) {
 		implode( "\n", $plugin_names )
 	);
 
+	// Start each run at the requested rate, rather than one an earlier run
+	// lowered.
+	@unlink( get_directory_by_type( $type ) . '/.rate_limit' );
+
 	// Start `xargs` to process plugin downloads in parallel.
 	$descriptors = array(
 		0 => array( 'file', $download_path, 'r' ), // `xargs` will read from this file
@@ -69,7 +74,7 @@ function download_plugins_internal( $type, $plugin_names, $is_partial_sync ) {
 		2 => STDERR,
 	);
 	$xargs = proc_open(
-		"xargs -n 1 -P $parallel ./download $type",
+		"xargs -n 1 -P $parallel ./download $type $rate",
 		$descriptors,
 		$pipes
 	);
@@ -220,4 +225,217 @@ function download_plugins_internal( $type, $plugin_names, $is_partial_sync ) {
 	proc_close( $xargs );
 
 	return $stats;
+}
+
+/**
+ * Names of files and folders that AI agents load as instructions or
+ * configuration.
+ *
+ * They're matched after case folding, at any depth.  Folders hold rules,
+ * skills, commands, or MCP servers.
+ */
+function get_agent_instruction_names() {
+	return array(
+		// Shared by Codex, Jules, OpenCode, Zed, and others.
+		'agents.md',
+		'agents.override.md',
+		'.agents',
+		'.agent',
+		// Claude Code
+		'claude.md',
+		'claude.local.md',
+		'.claude',
+		'.mcp.json',
+		// Amp
+		'agent.md',
+		// Codex
+		'.codex',
+		// Gemini CLI
+		'gemini.md',
+		'.gemini',
+		// Qwen Code
+		'qwen.md',
+		'.qwen',
+		// Crush
+		'crush.md',
+		'crush.local.md',
+		'crush.json',
+		'.crush.json',
+		// OpenCode
+		'opencode.json',
+		'opencode.jsonc',
+		'.opencode',
+		// Warp
+		'warp.md',
+		// Cursor
+		'.cursorrules',
+		'.cursor',
+		// Windsurf
+		'.windsurfrules',
+		'.windsurf',
+		// Cline
+		'.clinerules',
+		// Roo Code
+		'.roorules',
+		'.roomodes',
+		'.roo',
+		// Kilo Code
+		'.kilocode',
+		'.kilocodemodes',
+		// Continue
+		'.continuerules',
+		'.continue',
+		// Zed
+		'.rules',
+		// Goose
+		'.goosehints',
+		// Kiro
+		'.kiro',
+		// JetBrains Junie
+		'.junie',
+		// Amazon Q
+		'.amazonq',
+		// Augment
+		'.augment-guidelines',
+		'.augment',
+		// OpenHands
+		'.openhands_instructions',
+		'.openhands',
+		// Trae
+		'.trae',
+		// Aider
+		'.aider.conf.yml',
+		// JetBrains AI Assistant
+		'.aiassistant',
+		// Qoder
+		'.qoder',
+		// Factory
+		'.factory',
+		// iFlow CLI
+		'iflow.md',
+		// CodeBuddy
+		'codebuddy.md',
+		// Replit
+		'replit.md',
+	);
+}
+
+/**
+ * Paths of agent instruction files and folders whose names are only special
+ * inside one folder.
+ */
+function get_agent_instruction_paths() {
+	return array(
+		// GitHub Copilot
+		'.github/copilot-instructions.md',
+		'.github/instructions',
+		'.github/prompts',
+		'.github/chatmodes',
+		'.github/agents',
+		'.github/skills',
+		'.github/hooks',
+		// VS Code
+		'.vscode/mcp.json',
+		// Firebase Studio
+		'.idx/airules.md',
+		// Zed
+		'.zed/settings.json',
+		// Amp
+		'.amp/settings.json',
+	);
+}
+
+/**
+ * Fold `$name` the way a case-insensitive filesystem matches names.
+ *
+ * APFS folds more than ASCII, so a file named `AGENTſ.md`, with a long s,
+ * opens as `AGENTS.md`.
+ */
+function fold_file_name( $name ) {
+	if ( function_exists( 'mb_convert_case' ) && defined( 'MB_CASE_FOLD' ) ) {
+		return mb_convert_case( $name, MB_CASE_FOLD, 'UTF-8' );
+	}
+
+	return strtolower( $name );
+}
+
+function is_agent_instruction_path( $directory, $entry ) {
+	static $names = null;
+	if ( $names === null ) {
+		$names = array_flip( get_agent_instruction_names() );
+	}
+
+	$folded_entry = fold_file_name( $entry );
+	if ( isset( $names[ $folded_entry ] ) ) {
+		return true;
+	}
+
+	// Cline and Roo Code also load per-mode rules, like `.roorules-code`.
+	foreach ( array( '.clinerules-', '.roorules-' ) as $prefix ) {
+		if ( strpos( $folded_entry, $prefix ) === 0 ) {
+			return true;
+		}
+	}
+
+	$path = fold_file_name( $directory . '/' . $entry );
+	foreach ( get_agent_instruction_paths() as $suffix ) {
+		if ( substr( $path, -strlen( $suffix ) - 1 ) === '/' . $suffix ) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Rename the agent instruction files and folders under `$directory` to
+ * `<name>.untrusted`.
+ *
+ * Plugin authors control these files, and some agents load them on their own
+ * when they read a nearby file.  Renaming them keeps the text searchable, but
+ * agents no longer load it.
+ *
+ * @param array $renamed Receives the paths that were renamed.
+ *
+ * @return array The paths that couldn't be renamed.
+ */
+function quarantine_agent_files( $directory, &$renamed = array() ) {
+	$failed = array();
+	$entries = @scandir( $directory );
+	if ( $entries === false ) {
+		return array( $directory );
+	}
+
+	foreach ( $entries as $entry ) {
+		if ( $entry === '.' || $entry === '..' ) {
+			continue;
+		}
+
+		$path = $directory . '/' . $entry;
+
+		if ( is_agent_instruction_path( $directory, $entry ) ) {
+			// A plugin can ship its own `.untrusted` file, and renaming over it
+			// would hide the original.
+			$target = $path . '.untrusted';
+			for ( $suffix = 2; file_exists( $target ) || is_link( $target ); $suffix++ ) {
+				$target = $path . '.untrusted-' . $suffix;
+			}
+
+			if ( @rename( $path, $target ) ) {
+				$renamed[] = $path;
+
+				// Harnesses load a nested file like `.claude/CLAUDE.md`
+				// whatever its parent is named.
+				if ( is_dir( $target ) && ! is_link( $target ) ) {
+					$failed = array_merge( $failed, quarantine_agent_files( $target, $renamed ) );
+				}
+			} else {
+				$failed[] = $path;
+			}
+		} else if ( is_dir( $path ) && ! is_link( $path ) ) {
+			$failed = array_merge( $failed, quarantine_agent_files( $path, $renamed ) );
+		}
+	}
+
+	return $failed;
 }

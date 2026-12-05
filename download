@@ -5,6 +5,14 @@ $cmd = array_shift( $args );
 
 chdir( dirname( __FILE__ ) );
 
+require_once 'common.php';
+
+const MAX_ATTEMPTS = 6;
+const BACKOFF_BASE_SECONDS = 5;
+const BACKOFF_MAX_SECONDS = 600;
+const MIN_RATE_PER_SECOND = 0.5;
+const RATE_RECOVERY_SECONDS = 300;
+
 $type = $args[0];
 
 function report_status( $data ) {
@@ -14,7 +22,274 @@ function report_status( $data ) {
 	echo json_encode( $data ) . "\n";
 }
 
-if ( ! isset( $args[1] ) || ! $args[1] ) {
+/**
+ * Call `$callback` with the rate limit state that all `download` processes
+ * share, and save it.
+ *
+ * The state is locked while the callback runs, so processes can't interleave
+ * their changes.
+ */
+function update_rate_limit_state( $callback ) {
+	global $type, $initial_rate;
+
+	$handle = fopen( get_directory_by_type( $type ) . '/.rate_limit', 'c+' );
+	if ( ! $handle || ! flock( $handle, LOCK_EX ) ) {
+		report_status( array(
+			'type'    => 'error',
+			'details' => 'Failed to lock rate limit file.',
+		) );
+		die();
+	}
+
+	$state = json_decode( stream_get_contents( $handle ), true );
+	if ( ! is_array( $state ) ) {
+		$state = array();
+	}
+	$state += array(
+		'rate'               => $initial_rate,
+		'last_request'       => 0,
+		'paused_until'       => 0,
+		'last_block'         => 0,
+		'consecutive_blocks' => 0,
+		'last_rate_raise'    => 0,
+		'recent_requests'    => array(),
+	);
+
+	$result = $callback( $state );
+
+	ftruncate( $handle, 0 );
+	rewind( $handle );
+	fwrite( $handle, json_encode( $state ) );
+	fflush( $handle );
+	flock( $handle, LOCK_UN );
+	fclose( $handle );
+
+	return $result;
+}
+
+/**
+ * Wait until the shared rate limit and any backoff pause allow another
+ * request.
+ *
+ * A lowered rate doubles after every `RATE_RECOVERY_SECONDS` without a block,
+ * up to the initial rate, so a few one-off blocks don't slow the rest of a
+ * long run.
+ *
+ * @return float The time the request was allowed to start.
+ */
+function wait_for_turn() {
+	global $initial_rate;
+
+	while ( true ) {
+		$turn = update_rate_limit_state( function ( &$state ) use ( $initial_rate ) {
+			$now = microtime( true );
+
+			// Time spent paused isn't calm, because no requests went out to be
+			// blocked.
+			$calm_since = max(
+				$state['last_block'],
+				$state['last_rate_raise'],
+				$state['paused_until']
+			);
+			if ( $state['rate'] < $initial_rate && $now - $calm_since >= RATE_RECOVERY_SECONDS ) {
+				$state['rate'] = min( $state['rate'] * 2, $initial_rate );
+				$state['last_rate_raise'] = $now;
+
+				fwrite( STDERR, sprintf(
+					"No blocks for %d seconds.  Continuing at %s requests per second.\n",
+					RATE_RECOVERY_SECONDS,
+					$state['rate']
+				) );
+			}
+
+			$next = max( $state['last_request'] + 1 / $state['rate'], $state['paused_until'] );
+
+			if ( $now < $next ) {
+				return array( 'wait' => $next - $now );
+			}
+
+			$state['last_request'] = $now;
+			$state['recent_requests'] = array_values( array_filter(
+				$state['recent_requests'],
+				function ( $time ) use ( $now ) {
+					return $time > $now - 60;
+				}
+			) );
+			$state['recent_requests'][] = $now;
+
+			return array( 'started' => $now );
+		} );
+
+		if ( isset( $turn['started'] ) ) {
+			return $turn['started'];
+		}
+
+		usleep( (int) ( $turn['wait'] * 1000000 ) );
+	}
+}
+
+/**
+ * Download `$url` to `$path`, and return `wget`'s exit code along with the
+ * final HTTP response.
+ */
+function fetch( $url, $path ) {
+	$log_path = $path . '.wget-log';
+
+	exec(
+		'wget -S --progress=dot:mega -np '
+		. escapeshellarg( $url )
+		. ' -O ' . escapeshellarg( $path )
+		. ' -o ' . escapeshellarg( $log_path ),
+		$output,
+		$return
+	);
+
+	$log = (string) @file_get_contents( $log_path );
+	@unlink( $log_path );
+
+	// `-S` logs each response's headers indented by two spaces.  Redirects log
+	// several responses, so only the last one is kept.
+	$status = null;
+	$headers = array();
+	$collecting = false;
+	foreach ( explode( "\n", $log ) as $line ) {
+		if ( preg_match( '#^  (HTTP/\S+ ([0-9]{3}).*)$#', $line, $matches ) ) {
+			$status = (int) $matches[2];
+			$headers = array( trim( $matches[1] ) );
+			$collecting = true;
+		} else if ( $collecting && preg_match( '#^  (\S.*)$#', $line, $matches ) ) {
+			$headers[] = trim( $matches[1] );
+		} else {
+			$collecting = false;
+		}
+	}
+
+	return array(
+		'return'  => $return,
+		'status'  => $status,
+		'headers' => $headers,
+	);
+}
+
+function is_server_error( $status ) {
+	return $status >= 500 && $status <= 599;
+}
+
+function is_blocked_status( $status ) {
+	return $status === 403 || $status === 429 || is_server_error( $status );
+}
+
+/**
+ * Whether a blocked request failed because of its URL, not because the server
+ * is limiting us.
+ *
+ * A `503` or a `Retry-After` header usually means the whole server is
+ * overloaded.
+ */
+function is_url_error( $result ) {
+	if ( ! is_server_error( $result['status'] ) || $result['status'] === 503 ) {
+		return false;
+	}
+
+	foreach ( $result['headers'] as $header ) {
+		if ( stripos( $header, 'Retry-After:' ) === 0 ) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/**
+ * Wait before retrying a blocked request, and log it.
+ *
+ * When the server is limiting us, it pauses every `download` process and
+ * lowers the shared rate.  Requests that started before the last block are
+ * part of the same burst, so they extend the pause without lowering the rate
+ * again or doubling the delay.
+ *
+ * Other `5xx` errors are usually one URL failing, so only this plugin waits,
+ * and the shared rate doesn't change.
+ *
+ * @return int The seconds this plugin has to wait itself, outside the shared
+ *             pause.
+ */
+function back_off( $url, $result, $started, $attempt, $gave_up ) {
+	global $type, $plugin, $initial_rate;
+
+	// A rate the user set below the floor must never be raised by a block.
+	$min_rate = min( MIN_RATE_PER_SECOND, $initial_rate );
+
+	return update_rate_limit_state( function ( &$state ) use ( $url, $result, $started, $attempt, $gave_up, $type, $plugin, $min_rate ) {
+		$now = microtime( true );
+		$url_error = is_url_error( $result );
+		$new_block = ! $url_error && $started >= $state['last_block'];
+		$previous_rate = $state['rate'];
+
+		if ( $new_block ) {
+			$state['consecutive_blocks']++;
+			$state['last_block'] = $now;
+			$state['rate'] = max( $state['rate'] / 2, $min_rate );
+		}
+
+		$delay = min(
+			BACKOFF_BASE_SECONDS * pow( 2, ( $url_error ? $attempt : $state['consecutive_blocks'] ) - 1 ),
+			BACKOFF_MAX_SECONDS
+		);
+
+		foreach ( $result['headers'] as $header ) {
+			if ( preg_match( '#^Retry-After:\s*([0-9]+)\s*$#i', $header, $matches ) ) {
+				$delay = max( $delay, min( (int) $matches[1], BACKOFF_MAX_SECONDS ) );
+			}
+		}
+
+		if ( ! $url_error ) {
+			$state['paused_until'] = max( $state['paused_until'], $now + $delay );
+		}
+
+		$entry = array(
+			'time'                     => gmdate( 'c' ),
+			'plugin'                   => $plugin,
+			'url'                      => $url,
+			'status'                   => $result['status'],
+			'headers'                  => $result['headers'],
+			'attempt'                  => $attempt,
+			'gave_up'                  => $gave_up,
+			'paused_all'               => ! $url_error,
+			'new_block'                => $new_block,
+			'consecutive_blocks'       => $state['consecutive_blocks'],
+			'delay_seconds'            => $delay,
+			'previous_rate_per_second' => $previous_rate,
+			'rate_per_second'          => $state['rate'],
+			'requests_last_60_seconds' => count( array_filter(
+				$state['recent_requests'],
+				function ( $time ) use ( $now ) {
+					return $time > $now - 60;
+				}
+			) ),
+		);
+
+		file_put_contents(
+			get_directory_by_type( $type ) . '/.blocked.log',
+			json_encode( $entry ) . "\n",
+			FILE_APPEND
+		);
+
+		if ( $new_block ) {
+			fwrite( STDERR, sprintf(
+				"HTTP %s for %s.  Pausing all downloads for %d seconds, then continuing at %s requests per second.\n",
+				$result['status'],
+				$plugin,
+				$delay,
+				$state['rate']
+			) );
+		}
+
+		return $url_error ? $delay : 0;
+	} );
+}
+
+if ( ! isset( $args[2] ) || ! $args[2] ) {
 	report_status( array(
 		'type'    => 'error',
 		'details' => 'Invalid plugin slug.',
@@ -22,7 +297,16 @@ if ( ! isset( $args[1] ) || ! $args[1] ) {
 	die();
 }
 
-$plugin = $args[1];
+$plugin = $args[2];
+
+$initial_rate = isset( $args[1] ) ? (float) $args[1] : 0;
+if ( $initial_rate <= 0 ) {
+	report_status( array(
+		'type'    => 'error',
+		'details' => 'Invalid rate.',
+	) );
+	die();
+}
 
 switch ( $type ) {
 	case 'readme':
@@ -55,20 +339,50 @@ switch ( $type ) {
 		die();
 }
 
-report_status( array(
-	'type'          => 'start',
-	'download_path' => $download_path,
-	'download_url'  => $download_url,
-) );
+$attempt = 0;
+while ( true ) {
+	$started = wait_for_turn();
 
-exec(
-	'wget -q -np '
-	. escapeshellarg( $download_url )
-	. ' -O ' . escapeshellarg( $download_path )
-	. ' > /dev/null',
-	$output,
-	$return
-);
+	// Report the start only once the download can begin, because `common.php`
+	// sends progress requests for in-progress plugins, and those would bypass a
+	// backoff pause.
+	if ( $attempt === 0 ) {
+		report_status( array(
+			'type'          => 'start',
+			'download_path' => $download_path,
+			'download_url'  => $download_url,
+		) );
+	}
+
+	$result = fetch( $download_url, $download_path );
+
+	if ( $result['return'] === 0 ) {
+		// A success from a request that started before the last block doesn't
+		// mean the block is over.
+		update_rate_limit_state( function ( &$state ) use ( $started ) {
+			if ( $started > $state['last_block'] ) {
+				$state['consecutive_blocks'] = 0;
+			}
+		} );
+		break;
+	}
+
+	if ( ! is_blocked_status( $result['status'] ) ) {
+		break;
+	}
+
+	$attempt++;
+	$gave_up = $attempt >= MAX_ATTEMPTS;
+	$delay = back_off( $download_url, $result, $started, $attempt, $gave_up );
+
+	if ( $gave_up ) {
+		break;
+	}
+
+	sleep( $delay );
+}
+
+$return = $result['return'];
 
 if ( $return === 0 && file_exists( $download_path ) ) {
 	// The download succeeded.
@@ -99,16 +413,61 @@ if ( $return === 0 && file_exists( $download_path ) ) {
 			exec( 'rm -rf ' . escapeshellarg( 'plugins/' . $plugin ) );
 		}
 
-		exec( 'unzip -o -d plugins ' . escapeshellarg( $download_path ) );
+		exec( 'unzip -o -d plugins ' . escapeshellarg( $download_path ), $unzip_output, $unzip_return );
+
+		// `unzip` returns 1 when it finishes with only warnings.  Anything
+		// higher can leave a partial copy, which a resumed first sync would
+		// mistake for a finished one.
+		if ( $unzip_return > 1 ) {
+			exec( 'rm -rf ' . escapeshellarg( 'plugins/' . $plugin ) );
+		}
+
+		// A copy that still has agent instruction files could steer an agent
+		// that reads it.
+		$plugin_directory = 'plugins/' . $plugin;
+		$unrenamed_agent_files = array();
+		if ( $unzip_return <= 1 && is_dir( $plugin_directory ) && ! is_link( $plugin_directory ) ) {
+			$unrenamed_agent_files = quarantine_agent_files( $plugin_directory );
+		}
+		if ( $unrenamed_agent_files ) {
+			exec( 'rm -rf ' . escapeshellarg( 'plugins/' . $plugin ) );
+		}
+
 		exec( 'rm -rf ' . escapeshellarg( $download_path ) );
 
 		flock( $unzip_lock, LOCK_UN );
 		fclose( $unzip_lock );
 	}
 
-	report_status( array(
-		'type' => 'done',
-	) );
+	if ( $type === 'all' && $unzip_return > 1 ) {
+		// A missing `unzip` or a full disk would fail every remaining plugin, so
+		// stop the run.
+		$disk_space_floor_bytes = 1024 * 1024 * 1024;
+		if ( $unzip_return >= 126 || disk_free_space( 'plugins' ) < $disk_space_floor_bytes ) {
+			report_status( array(
+				'type'    => 'error',
+				'details' => "Bad exit code from unzip ($unzip_return).  Make sure unzip is installed and the disk has space.",
+			) );
+			die();
+		}
+
+		// Some zips can't be unpacked on every filesystem, like ones with names
+		// that only differ by case.  Stopping the whole run for one of them
+		// would stop every resume at the same plugin.
+		report_status( array(
+			'type'    => 'fail',
+			'details' => "Bad exit code from unzip ($unzip_return).",
+		) );
+	} else if ( ! empty( $unrenamed_agent_files ) ) {
+		report_status( array(
+			'type'    => 'fail',
+			'details' => 'Failed to rename agent instruction files.',
+		) );
+	} else {
+		report_status( array(
+			'type' => 'done',
+		) );
+	}
 
 } else if ( $return === 8 ) {
 	// Server issued an error response (404 for missing plugins).  See:
