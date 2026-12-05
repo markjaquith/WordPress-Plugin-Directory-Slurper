@@ -45,6 +45,31 @@ if (
 
 require_once 'common.php';
 
+/**
+ * Get the plugins in `.failed_downloads`, except ones that `download` gave up
+ * on after repeated blocks, as logged in `.blocked.log`.
+ *
+ * @return array Plugin slugs as keys.
+ */
+function get_permanent_failures( $type ) {
+	$directory = get_directory_by_type( $type );
+	$failed = @file( "$directory/.failed_downloads", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES );
+	if ( ! $failed ) {
+		return array();
+	}
+	$failed = array_flip( $failed );
+
+	$blocked = @file( "$directory/.blocked.log", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES );
+	foreach ( (array) $blocked as $line ) {
+		$entry = json_decode( $line, true );
+		if ( ! empty( $entry['gave_up'] ) && isset( $entry['plugin'] ) ) {
+			unset( $failed[ $entry['plugin'] ] );
+		}
+	}
+
+	return $failed;
+}
+
 echo "Determining most recent SVN revision...\n";
 
 try {
@@ -280,6 +305,24 @@ if ( $last_revision === $svn_last_revision ) {
 				"%d plugin%s already downloaded\n",
 				$skipped_plugins,
 				( $skipped_plugins === 1 ? '' : 's' )
+			);
+		}
+
+		// Most failures are closed plugins that return a `404`, and requesting
+		// them again on every resume takes a long time.  Plugins that gave up
+		// after repeated blocks are retried, because the next attempt may work.
+		$failed_plugins = get_permanent_failures( $type );
+		$total_plugins = count( $plugins );
+		$plugins = array_values( array_filter( $plugins, function ( $plugin ) use ( $failed_plugins ) {
+			return ! isset( $failed_plugins[ $plugin ] );
+		} ) );
+		$skipped_failures = $total_plugins - count( $plugins );
+
+		if ( $skipped_failures ) {
+			printf(
+				"%d plugin%s skipped because they failed in an earlier run.  They're listed in .failed_downloads.\n",
+				$skipped_failures,
+				( $skipped_failures === 1 ? '' : 's' )
 			);
 		}
 	}
