@@ -37,20 +37,23 @@ echo "Determining most recent SVN revision...\n";
 
 try {
 	ini_set( 'user_agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:80.0) Gecko/20100101 Firefox/80.0' );
-	$changelog = @file_get_contents( 'https://plugins.trac.wordpress.org/log/?format=changelog&stop_rev=HEAD' );
-	print_r( $changelog );
-	if ( ! $changelog ) {
-		throw new Exception( 'Could not fetch the SVN changelog' );
+
+	// Ask the SVN server, because plugins.trac.wordpress.org blocks clients
+	// that can't run JavaScript.  `svn` writes its errors to stderr, which
+	// goes straight to the terminal.
+	exec( 'svn info --non-interactive --show-item revision https://plugins.svn.wordpress.org/', $svn_output, $svn_exit_code );
+	if ( $svn_exit_code ) {
+		throw new Exception( 'Could not fetch the SVN revision.  Make sure svn is installed.' );
 	}
-	preg_match( '#\[([0-9]+)\]#', $changelog, $matches );
-	if ( ! $matches[1] ) {
+	$svn_revision = trim( implode( "\n", $svn_output ) );
+	if ( ! ctype_digit( $svn_revision ) || (int) $svn_revision < 1 ) {
 		throw new Exception( 'Could not determine most recent revision.' );
 	}
 } catch ( Exception $e ) {
 	die( $e->getMessage() . "\n" );
 }
 
-$svn_last_revision = (int) $matches[1];
+$svn_last_revision = (int) $svn_revision;
 
 echo "Most recent SVN revision : $svn_last_revision\n";
 $last_revision = read_last_revision( $type );
