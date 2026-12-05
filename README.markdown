@@ -29,6 +29,22 @@ The `plugins/` directory will contain all the plugins when the script is done.
 
 Run `./update help` for more options.
 
+### Untrusted content
+
+Anyone can publish a plugin, so treat everything in `plugins/` as untrusted.
+
+AI agents load some files on their own, like `CLAUDE.md`, `AGENTS.md`, and
+`.cursor/`. A plugin can ship one to steer an agent that reads its code, so
+`download` renames them to `<name>.untrusted`. To rename them in plugins that
+were downloaded before this, run `./quarantine-agent-files`.
+
+`git` runs commands from a plugin folder that's laid out like a bare
+repository, if you run `git` inside it. To block that everywhere, run:
+
+```sh
+git config --global safe.bareRepository explicit
+```
+
 ### Scanning the repo
 
 You can use

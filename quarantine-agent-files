@@ -1,0 +1,48 @@
+#!/usr/bin/env php
+<?php
+// Rename the agent instruction files in every plugin in `plugins/`.
+// `download` does this for each plugin it unzips, so this is only needed for
+// copies that an older version downloaded.
+
+chdir( dirname( __FILE__ ) );
+
+require_once 'common.php';
+
+$plugins = @scandir( 'plugins' );
+if ( $plugins === false ) {
+	fwrite( STDERR, "Failed to read the plugins directory.\n" );
+	exit( 1 );
+}
+
+$plugins = array_values( array_filter( $plugins, function ( $entry ) {
+	$path = 'plugins/' . $entry;
+
+	return $entry !== '.' && $entry !== '..' && is_dir( $path ) && ! is_link( $path );
+} ) );
+
+$renamed = array();
+$failed = array();
+foreach ( $plugins as $index => $plugin ) {
+	$failed = array_merge( $failed, quarantine_agent_files( 'plugins/' . $plugin, $renamed ) );
+
+	if ( ( $index + 1 ) % 1000 === 0 ) {
+		fwrite( STDERR, sprintf( "Checked %d of %d plugins.\n", $index + 1, count( $plugins ) ) );
+	}
+}
+
+foreach ( $renamed as $path ) {
+	echo "Renamed: $path\n";
+}
+
+foreach ( $failed as $path ) {
+	echo "Failed to rename: $path\n";
+}
+
+echo sprintf(
+	"Checked %d plugins.  Renamed %d paths, and %d couldn't be renamed.\n",
+	count( $plugins ),
+	count( $renamed ),
+	count( $failed )
+);
+
+exit( $failed ? 1 : 0 );

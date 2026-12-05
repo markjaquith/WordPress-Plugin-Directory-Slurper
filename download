@@ -422,6 +422,17 @@ if ( $return === 0 && file_exists( $download_path ) ) {
 			exec( 'rm -rf ' . escapeshellarg( 'plugins/' . $plugin ) );
 		}
 
+		// A copy that still has agent instruction files could steer an agent
+		// that reads it.
+		$plugin_directory = 'plugins/' . $plugin;
+		$unrenamed_agent_files = array();
+		if ( $unzip_return <= 1 && is_dir( $plugin_directory ) && ! is_link( $plugin_directory ) ) {
+			$unrenamed_agent_files = quarantine_agent_files( $plugin_directory );
+		}
+		if ( $unrenamed_agent_files ) {
+			exec( 'rm -rf ' . escapeshellarg( 'plugins/' . $plugin ) );
+		}
+
 		exec( 'rm -rf ' . escapeshellarg( $download_path ) );
 
 		flock( $unzip_lock, LOCK_UN );
@@ -446,6 +457,11 @@ if ( $return === 0 && file_exists( $download_path ) ) {
 		report_status( array(
 			'type'    => 'fail',
 			'details' => "Bad exit code from unzip ($unzip_return).",
+		) );
+	} else if ( ! empty( $unrenamed_agent_files ) ) {
+		report_status( array(
+			'type'    => 'fail',
+			'details' => 'Failed to rename agent instruction files.',
 		) );
 	} else {
 		report_status( array(
