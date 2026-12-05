@@ -74,8 +74,8 @@ out and gives you the latest stable version.
 
 ### How long will it take?
 
-Your first update will take a while (at least a couple of hours, and
-potentially overnight, depending on your connection and disk speeds).
+Your first update will take a while (about 6 hours as of December 2026,
+depending on your connection and disk speeds).
 
 But subsequent updates are smarter. The script tracks the SVN revision number
 of your latest update and then asks the plugins SVN repository for a list of
@@ -84,9 +84,9 @@ the initial sync.
 
 ### How much disk space do I need?
 
-As of December 2017, the plugin repository contains over 70,000 plugins. The
-script will download around 20 GB of zip files which, when unpacked, will use
-around 45 GB of disk space.
+As of December 2026, the plugin repository contains over 136,000 plugins. The
+script will download zip files which, when unpacked, will use around 190 GB of
+disk space.
 
 ### Something went wrong, how do I do a partial update?
 
