@@ -99,16 +99,45 @@ if ( $return === 0 && file_exists( $download_path ) ) {
 			exec( 'rm -rf ' . escapeshellarg( 'plugins/' . $plugin ) );
 		}
 
-		exec( 'unzip -o -d plugins ' . escapeshellarg( $download_path ) );
+		exec( 'unzip -o -d plugins ' . escapeshellarg( $download_path ), $unzip_output, $unzip_return );
+
+		// `unzip` returns 1 when it finishes with only warnings.  Anything
+		// higher can leave a partial copy, which a resumed first sync would
+		// mistake for a finished one.
+		if ( $unzip_return > 1 ) {
+			exec( 'rm -rf ' . escapeshellarg( 'plugins/' . $plugin ) );
+		}
+
 		exec( 'rm -rf ' . escapeshellarg( $download_path ) );
 
 		flock( $unzip_lock, LOCK_UN );
 		fclose( $unzip_lock );
 	}
 
-	report_status( array(
-		'type' => 'done',
-	) );
+	if ( $type === 'all' && $unzip_return > 1 ) {
+		// A missing `unzip` or a full disk would fail every remaining plugin, so
+		// stop the run.
+		$disk_space_floor_bytes = 1024 * 1024 * 1024;
+		if ( $unzip_return >= 126 || disk_free_space( 'plugins' ) < $disk_space_floor_bytes ) {
+			report_status( array(
+				'type'    => 'error',
+				'details' => "Bad exit code from unzip ($unzip_return).  Make sure unzip is installed and the disk has space.",
+			) );
+			die();
+		}
+
+		// Some zips can't be unpacked on every filesystem, like ones with names
+		// that only differ by case.  Stopping the whole run for one of them
+		// would stop every resume at the same plugin.
+		report_status( array(
+			'type'    => 'fail',
+			'details' => "Bad exit code from unzip ($unzip_return).",
+		) );
+	} else {
+		report_status( array(
+			'type' => 'done',
+		) );
+	}
 
 } else if ( $return === 8 ) {
 	// Server issued an error response (404 for missing plugins).  See:
