@@ -40,8 +40,9 @@ function download_plugins( $type, $plugin_names, $is_partial_sync ) {
 }
 
 function download_plugins_internal( $type, $plugin_names, $is_partial_sync ) {
-	// Number of simultaneous downloads
-	global $parallel;
+	// Number of simultaneous downloads, and requests per second across all of
+	// them
+	global $parallel, $rate;
 
 	// Data structures defined previously for partial sync
 	global $plugins, $revisions;
@@ -62,6 +63,10 @@ function download_plugins_internal( $type, $plugin_names, $is_partial_sync ) {
 		implode( "\n", $plugin_names )
 	);
 
+	// Start each run at the requested rate, rather than one an earlier run
+	// lowered.
+	@unlink( get_directory_by_type( $type ) . '/.rate_limit' );
+
 	// Start `xargs` to process plugin downloads in parallel.
 	$descriptors = array(
 		0 => array( 'file', $download_path, 'r' ), // `xargs` will read from this file
@@ -69,7 +74,7 @@ function download_plugins_internal( $type, $plugin_names, $is_partial_sync ) {
 		2 => STDERR,
 	);
 	$xargs = proc_open(
-		"xargs -n 1 -P $parallel ./download $type",
+		"xargs -n 1 -P $parallel ./download $type $rate",
 		$descriptors,
 		$pipes
 	);

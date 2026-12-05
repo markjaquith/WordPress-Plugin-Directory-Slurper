@@ -15,12 +15,18 @@ if ( ! empty( $args[1] ) ) {
 	$parallel = (int) $args[1];
 }
 
+$rate = 12;
+if ( ! empty( $args[2] ) ) {
+	$rate = (float) $args[2];
+}
+
 if (
 	( $type !== 'readme' && $type !== 'all' ) ||
-	$parallel < 1 || $parallel > 20
+	$parallel < 1 || $parallel > 20 ||
+	$rate <= 0 || $rate > 20
 ) {
 	echo $cmd . ": invalid arguments\n";
-	echo 'Usage: php ' . $cmd . " [command] [parallel=12]\n\n";
+	echo 'Usage: php ' . $cmd . " [command] [parallel=12] [rate=12]\n\n";
 	echo "Available commands:\n";
 	echo "  all    - Downloads full plugin zips. This is the default.\n";
 	echo "  readme - Downloads plugin readmes only.\n";
@@ -28,6 +34,12 @@ if (
 	echo "Set 'parallel' to control the number of parallel processes.\n";
 	echo "  A smaller number may go more smoothly for slower connections.\n";
 	echo "  More than 12 is not recommended.\n";
+	echo "\n";
+	echo "Set 'rate' to limit the requests per second across all processes.\n";
+	echo "  The rate is halved each time the server blocks a request with a 403,\n";
+	echo "  429, 503, or a Retry-After header, and doubles again after 5 minutes\n";
+	echo "  without one.\n";
+	echo "  Blocked requests are logged to .blocked.log in the download folder.\n";
 	die();
 }
 
