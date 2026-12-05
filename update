@@ -15,12 +15,18 @@ if ( ! empty( $args[1] ) ) {
 	$parallel = (int) $args[1];
 }
 
+$rate = 12;
+if ( ! empty( $args[2] ) ) {
+	$rate = (float) $args[2];
+}
+
 if (
 	( $type !== 'readme' && $type !== 'all' ) ||
-	$parallel < 1 || $parallel > 20
+	$parallel < 1 || $parallel > 20 ||
+	$rate <= 0 || $rate > 20
 ) {
 	echo $cmd . ": invalid arguments\n";
-	echo 'Usage: php ' . $cmd . " [command] [parallel=12]\n\n";
+	echo 'Usage: php ' . $cmd . " [command] [parallel=12] [rate=12]\n\n";
 	echo "Available commands:\n";
 	echo "  all    - Downloads full plugin zips. This is the default.\n";
 	echo "  readme - Downloads plugin readmes only.\n";
@@ -28,6 +34,12 @@ if (
 	echo "Set 'parallel' to control the number of parallel processes.\n";
 	echo "  A smaller number may go more smoothly for slower connections.\n";
 	echo "  More than 12 is not recommended.\n";
+	echo "\n";
+	echo "Set 'rate' to limit the requests per second across all processes.\n";
+	echo "  The rate is halved each time the server blocks a request with a 403,\n";
+	echo "  429, 503, or a Retry-After header, and doubles again after 5 minutes\n";
+	echo "  without one.\n";
+	echo "  Blocked requests are logged to .blocked.log in the download folder.\n";
 	die();
 }
 
@@ -37,20 +49,23 @@ echo "Determining most recent SVN revision...\n";
 
 try {
 	ini_set( 'user_agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:80.0) Gecko/20100101 Firefox/80.0' );
-	$changelog = @file_get_contents( 'https://plugins.trac.wordpress.org/log/?format=changelog&stop_rev=HEAD' );
-	print_r( $changelog );
-	if ( ! $changelog ) {
-		throw new Exception( 'Could not fetch the SVN changelog' );
+
+	// Ask the SVN server, because plugins.trac.wordpress.org blocks clients
+	// that can't run JavaScript.  `svn` writes its errors to stderr, which
+	// goes straight to the terminal.
+	exec( 'svn info --non-interactive --show-item revision https://plugins.svn.wordpress.org/', $svn_output, $svn_exit_code );
+	if ( $svn_exit_code ) {
+		throw new Exception( 'Could not fetch the SVN revision.  Make sure svn is installed.' );
 	}
-	preg_match( '#\[([0-9]+)\]#', $changelog, $matches );
-	if ( ! $matches[1] ) {
+	$svn_revision = trim( implode( "\n", $svn_output ) );
+	if ( ! ctype_digit( $svn_revision ) || (int) $svn_revision < 1 ) {
 		throw new Exception( 'Could not determine most recent revision.' );
 	}
 } catch ( Exception $e ) {
 	die( $e->getMessage() . "\n" );
 }
 
-$svn_last_revision = (int) $matches[1];
+$svn_last_revision = (int) $svn_revision;
 
 echo "Most recent SVN revision : $svn_last_revision\n";
 $last_revision = read_last_revision( $type );
@@ -232,13 +247,51 @@ if ( $last_revision === $svn_last_revision ) {
 	preg_match_all( '#<li><a href="([^/]+)/">([^/]+)/</a></li>#', $plugins, $matches );
 	$plugins = $matches[1];
 
+	// The sync is only current as of the revision it started at, which is
+	// older than `$svn_last_revision` if an earlier run was interrupted.  The
+	// next partial sync catches up from there.
+	$first_sync_revision_path = get_directory_by_type( $type ) . '/.first-sync-revision';
+	$is_resuming = file_exists( $first_sync_revision_path );
+	if ( $is_resuming ) {
+		$sync_revision = (int) trim( file_get_contents( $first_sync_revision_path ) );
+		if ( $sync_revision < 1 ) {
+			die( "$first_sync_revision_path doesn't contain a revision.  Put the revision that the first sync started at in it, or delete it to start over.\n" );
+		}
+	} else {
+		$sync_revision = $svn_last_revision;
+		file_put_contents( $first_sync_revision_path, "$sync_revision\n" );
+	}
+
+	if ( $type === 'all' && $is_resuming ) {
+		// `.last-revision` isn't written until the first sync finishes, so skip
+		// plugins that an interrupted one already unpacked, rather than
+		// downloading them again.  Folders from before `.first-sync-revision`
+		// existed could be from any revision, so they're downloaded again.
+		// `download` deletes the zip only after unzipping it, so a leftover zip
+		// means the unzip may not have finished.
+		$total_plugins = count( $plugins );
+		$plugins = array_values( array_filter( $plugins, function ( $plugin ) {
+			return ! is_dir( 'plugins/' . $plugin ) || file_exists( 'zips/' . $plugin . '.zip' );
+		} ) );
+		$skipped_plugins = $total_plugins - count( $plugins );
+
+		if ( $skipped_plugins ) {
+			printf(
+				"%d plugin%s already downloaded\n",
+				$skipped_plugins,
+				( $skipped_plugins === 1 ? '' : 's' )
+			);
+		}
+	}
+
 	printf(
 		"%d plugins to download\n",
 		count( $plugins )
 	);
 
 	$update_stats = download_plugins( $type, $plugins, false );
-	write_last_revision( $type, $svn_last_revision );
+	write_last_revision( $type, $sync_revision );
+	unlink( $first_sync_revision_path );
 
 }
 
